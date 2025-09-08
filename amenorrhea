@@ -1,0 +1,33 @@
+import React from 'react';
+export default function App(){
+  return <div className="container"><h1>Amenorrhea Lab Triage Tool</h1><p>React app placeholder. Full tool logic goes here.</p></div>;
+}
+{
+  "name": "amenorrhea-lab-triage",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Amenorrhea Lab Triage Tool</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "vite": "^5.0.0"
+  }
+}
