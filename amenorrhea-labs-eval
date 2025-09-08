@@ -1,0 +1,315 @@
+import React, { useMemo, useState } from "react";
+
+// Single-file React component. Paste into any React app or use here in the canvas preview.
+// TailwindCSS classes are used for styling; if Tailwind isn't available, it will still render plainly.
+
+function Stat({ label, value, help }: { label: string; value: React.ReactNode; help?: string }) {
+  return (
+    <div className="p-3 rounded-2xl bg-white/60 shadow-sm border border-gray-200">
+      <div className="text-xs text-gray-500">{label}</div>
+      <div className="text-lg font-semibold">{value}</div>
+      {help ? <div className="text-[11px] text-gray-500 mt-1">{help}</div> : null}
+    </div>
+  );
+}
+
+function Pill({ children, tone = "gray" }: { children: React.ReactNode; tone?: "green" | "red" | "amber" | "blue" | "gray" }) {
+  const tones: Record<string, string> = {
+    green: "bg-green-50 text-green-700 border-green-200",
+    red: "bg-red-50 text-red-700 border-red-200",
+    amber: "bg-amber-50 text-amber-700 border-amber-200",
+    blue: "bg-blue-50 text-blue-700 border-blue-200",
+    gray: "bg-gray-50 text-gray-700 border-gray-200",
+  };
+  return (
+    <span className={`inline-block text-xs px-2 py-1 rounded-full border ${tones[tone]} mr-2 mb-2`}>{children}</span>
+  );
+}
+
+// Helper conversions
+const ngdL_to_nmolL_T = (ngdL: number) => ngdL * 0.0347; // testosterone
+
+// Default reference-ish thresholds for premenopausal adults (not for pregnancy, COC/HRT, or puberty)
+// These are simplified decision thresholds for triage (NOT diagnostic reference ranges)
+const THRESH = {
+  estradiol_low: 50, // pg/mL: <50 suggests hypoestrogenism in amenorrhea context
+  fsh_high_poi: 25, // mIU/mL: persistent >=25 on 2 occasions suggests POI
+  lhfsh_ratio_high: 2.0, // >2 sometimes seen in PCOS (not diagnostic)
+  prolactin_high: 25, // ng/mL
+  prolactin_very_high: 100, // ng/mL suggests macroprolactinoma until proven otherwise
+  tsh_low: 0.4,
+  tsh_high: 4.5,
+  totalT_high: 60, // ng/dL (varies by lab; 55–70 often used)
+  dheas_high: 350, // µg/dL suggests adrenal source; >700-800 consider tumor
+  dheas_very_high: 700,
+  amh_low: 1.0, // ng/mL low reserve
+  amh_high_pcos: 4.5, // ng/mL often elevated in PCOS
+  shbg_low: 30, // nmol/L (context-dependent)
+  fai_high: 7, // dimensionless; >5–7 suggests biochemical hyperandrogenism
+};
+
+function useAssessment(values: Record<string, string | number>) {
+  const num = (k: string) => {
+    const v = Number(values[k]);
+    return Number.isFinite(v) ? v : NaN;
+  };
+
+  return useMemo(() => {
+    const LH = num("LH"), FSH = num("FSH"), E2 = num("Estradiol"), T = num("Testosterone"), DHEAS = num("DHEAS"), PRL = num("Prolactin"), SHBG = num("SHBG"), TSH = num("TSH"), AMH = num("AMH");
+
+    const lh_fsh_ratio = LH && FSH ? LH / FSH : NaN;
+    const T_nmol = Number.isFinite(T) ? ngdL_to_nmolL_T(T) : NaN;
+    const FAI = Number.isFinite(T_nmol) && Number.isFinite(SHBG) && SHBG > 0 ? (T_nmol / SHBG) * 100 : NaN;
+
+    // Flags
+    const hypoE = Number.isFinite(E2) && E2 < THRESH.estradiol_low;
+    const hyperPRL = Number.isFinite(PRL) && PRL > THRESH.prolactin_high;
+    const veryHyperPRL = Number.isFinite(PRL) && PRL >= THRESH.prolactin_very_high;
+    const thyroidLow = Number.isFinite(TSH) && TSH < THRESH.tsh_low;
+    const thyroidHigh = Number.isFinite(TSH) && TSH > THRESH.tsh_high;
+    const FSH_high = Number.isFinite(FSH) && FSH >= THRESH.fsh_high_poi;
+    const T_high = Number.isFinite(T) && T >= THRESH.totalT_high;
+    const DHEAS_high = Number.isFinite(DHEAS) && DHEAS >= THRESH.dheas_high;
+    const DHEAS_very_high = Number.isFinite(DHEAS) && DHEAS >= THRESH.dheas_very_high;
+    const AMH_low = Number.isFinite(AMH) && AMH < THRESH.amh_low;
+    const AMH_high = Number.isFinite(AMH) && AMH >= THRESH.amh_high_pcos;
+    const SHBG_low = Number.isFinite(SHBG) && SHBG < THRESH.shbg_low;
+    const FAI_high = Number.isFinite(FAI) && FAI >= THRESH.fai_high;
+
+    // Classification scoring
+    let centralScore = 0;
+    let peripheralOvaryScore = 0;
+    let pcosScore = 0;
+    let endocrineOtherScore = 0;
+
+    // Central hypogonadotropic hypogonadism: low/normal FSH/LH with low E2
+    if (hypoE && Number.isFinite(FSH) && FSH < THRESH.fsh_high_poi) centralScore += 2;
+    if (hypoE && Number.isFinite(LH) && LH < 10) centralScore += 1; // LH < ~10 mIU/mL often in central
+    if (hyperPRL) centralScore += 2; // PRL suppresses GnRH
+    if (thyroidHigh || thyroidLow) endocrineOtherScore += 2; // thyroid-driven
+
+    // Peripheral ovarian (POI): high FSH/LH with low E2; AMH low supports
+    if (hypoE && FSH_high) peripheralOvaryScore += 3;
+    if (hypoE && Number.isFinite(LH) && LH >= 15) peripheralOvaryScore += 1;
+    if (AMH_low) peripheralOvaryScore += 1;
+
+    // PCOS/anovulation with adequate estrogen: LH/FSH >2, androgens high, AMH high
+    if (!hypoE && Number.isFinite(lh_fsh_ratio) && lh_fsh_ratio > THRESH.lhfsh_ratio_high) pcosScore += 1;
+    if (T_high || FAI_high || DHEAS_high) pcosScore += 2;
+    if (AMH_high) pcosScore += 1;
+
+    // Outflow/anatomic/other: normal E2 and normal-ish gonadotropins without androgens, consider non-endocrine
+    const likelyOutflow = !hypoE && !T_high && !FAI_high && !DHEAS_high && !thyroidHigh && !thyroidLow && !hyperPRL;
+
+    // Primary calls
+    let primaryType: "central" | "peripheral_ovary" | "pcos_anov" | "outflow_or_other" = "outflow_or_other";
+    let confidence = 0.5;
+
+    if (peripheralOvaryScore >= centralScore && peripheralOvaryScore >= pcosScore && peripheralOvaryScore >= 2) {
+      primaryType = "peripheral_ovary";
+      confidence = Math.min(0.95, 0.6 + 0.1 * peripheralOvaryScore);
+    } else if (centralScore > peripheralOvaryScore && centralScore >= pcosScore && centralScore >= 2) {
+      primaryType = "central";
+      confidence = Math.min(0.95, 0.6 + 0.1 * centralScore);
+    } else if (pcosScore >= 2) {
+      primaryType = "pcos_anov";
+      confidence = Math.min(0.9, 0.55 + 0.1 * pcosScore);
+    } else if (likelyOutflow) {
+      primaryType = "outflow_or_other";
+      confidence = 0.6;
+    }
+
+    // Recommendations
+    const recs: string[] = [];
+    const flags: { label: string; tone?: any }[] = [];
+
+    if (primaryType === "central") {
+      recs.push("Consider central hypogonadism workup: early morning ACTH and 8–9 AM serum cortisol, IGF‑1, repeat PRL if elevated, and pituitary MRI if prolactin is markedly high or other pituitary deficits suspected.");
+    }
+    if (primaryType === "peripheral_ovary") {
+      recs.push("Repeat FSH, LH, and estradiol in 4–6 weeks to confirm; evaluate for primary ovarian insufficiency (autoimmune, genetic, iatrogenic). Consider AMH and karyotype if primary amenorrhea.");
+    }
+    if (primaryType === "pcos_anov") {
+      recs.push("PCOS/anovulation pattern: evaluate using Rotterdam criteria (clinical/biochemical hyperandrogenism, oligo‑anovulation, polycystic ovarian morphology). Screen metabolic risks.");
+    }
+    if (thyroidHigh || thyroidLow) {
+      recs.push("Address thyroid disorder (abnormal TSH) — normalize thyroid function and re‑assess cycles.");
+    }
+    if (hyperPRL) {
+      if (veryHyperPRL) {
+        recs.push("Prolactin ≥100 ng/mL: exclude macroprolactinoma; check meds, repeat with dilution, consider pituitary MRI.");
+      } else {
+        recs.push("Hyperprolactinemia: review meds (dopamine antagonists), hypothyroidism, renal/hepatic disease; repeat fasting, avoid nipple stimulation and stress.");
+      }
+      flags.push({ label: `Prolactin elevated (${PRL || "?"} ng/mL)`, tone: "amber" });
+    }
+    if (T_high || FAI_high) {
+      recs.push("Biochemical hyperandrogenism: measure 17‑hydroxyprogesterone (AM) to screen for nonclassic CAH; if DHEAS is very high, assess for adrenal tumor.");
+      flags.push({ label: `Hyperandrogenism (FAI ${Number.isFinite(FAI) ? FAI.toFixed(1) : "?"})`, tone: "amber" });
+    }
+    if (DHEAS_very_high) {
+      recs.push("DHEAS ≥700–800 µg/dL: urgent adrenal imaging to exclude tumor.");
+      flags.push({ label: `Very high DHEAS (${DHEAS} µg/dL)`, tone: "red" });
+    }
+    if (likelyOutflow) {
+      recs.push("Normal hormones with amenorrhea: consider outflow/anatomic causes (Asherman syndrome, Müllerian anomalies). Perform progestin challenge ± E+P challenge and pelvic ultrasound.");
+    }
+
+    const primaryLabel =
+      primaryType === "central"
+        ? "Central (hypothalamic/pituitary) pattern"
+        : primaryType === "peripheral_ovary"
+        ? "Peripheral ovarian (POI) pattern"
+        : primaryType === "pcos_anov"
+        ? "Anovulatory/PCOS pattern"
+        : "Outflow/anatomic or non-endocrine pattern";
+
+    return {
+      LH, FSH, E2, T, DHEAS, PRL, SHBG, TSH, AMH,
+      lh_fsh_ratio,
+      T_nmol,
+      FAI,
+      flags,
+      primaryType,
+      primaryLabel,
+      confidence,
+      recs,
+      notes: [
+        "This tool is for nonpregnant adults; interpret with clinical context and lab reference ranges.",
+        "Estradiol cut‑point of 50 pg/mL is a practical triage threshold; confirm trends and clinical signs.",
+        "FSH ≥25 mIU/mL on two occasions supports primary ovarian insufficiency.",
+        "LH/FSH ratio >2 may occur in PCOS but is not diagnostic.",
+      ],
+    };
+  }, [values]);
+}
+
+export default function AmenorrheaLabTriageTool() {
+  const [vals, setVals] = useState<Record<string, string | number>>({});
+
+  const onChange = (k: string, v: string) => setVals((s) => ({ ...s, [k]: v }));
+
+  const {
+    LH, FSH, E2, T, DHEAS, PRL, SHBG, TSH, AMH,
+    lh_fsh_ratio, T_nmol, FAI, flags, primaryType, primaryLabel, confidence, recs, notes,
+  } = useAssessment(vals);
+
+  const applyExample = () => {
+    setVals({
+      LH: 2.8,
+      FSH: 4.1,
+      Estradiol: 28,
+      Testosterone: 28,
+      DHEAS: 210,
+      Prolactin: 18,
+      SHBG: 45,
+      TSH: 1.8,
+      AMH: 2.1,
+    });
+  };
+
+  const copySummary = async () => {
+    const lines: string[] = [];
+    lines.push("Amenorrhea Lab Triage Summary");
+    lines.push(`LH ${LH ?? ""} mIU/mL, FSH ${FSH ?? ""} mIU/mL, E2 ${E2 ?? ""} pg/mL`);
+    lines.push(`TT ${T ?? ""} ng/dL (≈ ${Number.isFinite(T_nmol) ? T_nmol.toFixed(2) : "?"} nmol/L), DHEAS ${DHEAS ?? ""} µg/dL`);
+    lines.push(`PRL ${PRL ?? ""} ng/mL, SHBG ${SHBG ?? ""} nmol/L (FAI ${Number.isFinite(FAI) ? FAI.toFixed(1) : "?"})`);
+    lines.push(`TSH ${TSH ?? ""} µIU/mL, AMH ${AMH ?? ""} ng/mL`);
+    lines.push(`LH/FSH ratio: ${Number.isFinite(lh_fsh_ratio) ? lh_fsh_ratio.toFixed(2) : "?"}`);
+    lines.push("");
+    lines.push(`Pattern: ${primaryLabel} (confidence ~${Math.round(confidence * 100)}%)`);
+    lines.push("Recommendations:");
+    recs.forEach((r, i) => lines.push(`${i + 1}. ${r}`));
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      alert("Summary copied to clipboard.");
+    } catch (e) {
+      alert("Copy failed. You can select and copy manually from the page.");
+    }
+  };
+
+  const Field = ({ name, unit, placeholder }: { name: string; unit: string; placeholder?: string }) => (
+    <div className="flex items-end gap-2">
+      <div className="flex-1">
+        <label className="text-sm text-gray-700">{name} <span className="text-gray-400 text-xs">({unit})</span></label>
+        <input
+          type="number"
+          step="any"
+          value={(vals[name] as any) ?? ""}
+          onChange={(e) => onChange(name, e.target.value)}
+          placeholder={placeholder}
+          className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-sky-50 via-white to-rose-50 p-6">
+      <div className="max-w-5xl mx-auto">
+        <header className="mb-6">
+          <h1 className="text-2xl font-bold">Amenorrhea Lab Triage Tool</h1>
+          <p className="text-sm text-gray-600 mt-1">Enter labs to estimate whether findings favor a <b>central (hypothalamic/pituitary)</b> vs <b>peripheral (ovarian)</b> cause, or suggest <b>anovulation/PCOS</b> or <b>outflow/anatomic</b> patterns. This is a decision aid, not a diagnosis.</p>
+        </header>
+
+        <div className="grid md:grid-cols-3 gap-4">
+          <div className="md:col-span-2 p-4 rounded-2xl bg-white shadow border border-gray-200">
+            <div className="grid sm:grid-cols-2 gap-4">
+              <Field name="LH" unit="mIU/mL" />
+              <Field name="FSH" unit="mIU/mL" />
+              <Field name="Estradiol" unit="pg/mL" />
+              <Field name="Testosterone" unit="ng/dL" />
+              <Field name="DHEAS" unit="µg/dL" />
+              <Field name="Prolactin" unit="ng/mL" />
+              <Field name="SHBG" unit="nmol/L" />
+              <Field name="TSH" unit="µIU/mL" />
+              <Field name="AMH" unit="ng/mL" />
+            </div>
+            <div className="flex gap-2 mt-4">
+              <button onClick={applyExample} className="px-3 py-2 rounded-xl bg-blue-600 text-white text-sm font-medium shadow hover:bg-blue-700">Load Example</button>
+              <button onClick={copySummary} className="px-3 py-2 rounded-xl bg-gray-800 text-white text-sm font-medium shadow hover:bg-black">Copy Summary</button>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <Stat label="Primary Pattern" value={<span>{primaryLabel}</span>} help={`Confidence ~${Math.round((confidence || 0) * 100)}%`} />
+            <Stat label="LH/FSH Ratio" value={Number.isFinite(lh_fsh_ratio) ? lh_fsh_ratio.toFixed(2) : "–"} help=">2 can appear in PCOS (not diagnostic)" />
+            <Stat label="FAI (calc)" value={Number.isFinite(FAI) ? FAI.toFixed(1) : "–"} help="FAI = (T[nmol/L]/SHBG)*100" />
+            <div className="p-3 rounded-2xl bg-white/60 shadow-sm border border-gray-200">
+              <div className="text-xs text-gray-500 mb-2">Flags</div>
+              <div>
+                {flags.length === 0 ? <Pill>None</Pill> : flags.map((f, i) => <Pill key={i} tone={f.tone || "gray"}>{f.label}</Pill>)}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4 p-4 rounded-2xl bg-white shadow border border-gray-200">
+          <h2 className="text-sm font-semibold mb-2">Recommendations</h2>
+          {recs.length ? (
+            <ol className="list-decimal ml-5 space-y-1 text-sm text-gray-800">
+              {recs.map((r, i) => <li key={i}>{r}</li>)}
+            </ol>
+          ) : (
+            <p className="text-sm text-gray-600">Enter values to see tailored next steps.</p>
+          )}
+        </div>
+
+        <div className="mt-4 p-4 rounded-2xl bg-white shadow border border-gray-200">
+          <h2 className="text-sm font-semibold mb-2">Notes & Assumptions</h2>
+          <ul className="list-disc ml-5 space-y-1 text-xs text-gray-600">
+            {notes.map((n, i) => <li key={i}>{n}</li>)}
+            <li>Consider a progestin challenge (and E+P challenge if no bleed) to help distinguish anovulation from outflow tract issues.</li>
+            <li>Mark markedly elevated DHEAS (≥700–800 µg/dL) warrants adrenal imaging; total testosterone &gt;200 ng/dL warrants ovarian imaging.</li>
+            <li>If central pattern: add morning ACTH, 8–9 AM cortisol, IGF‑1; assess for other pituitary deficits and be mindful of acute illness and estrogen/oral contraceptive effects on binding proteins.</li>
+            <li>Always interpret against the testing lab’s reference ranges and repeat unexpected extremes to confirm.</li>
+          </ul>
+        </div>
+
+        <footer className="text-[11px] text-gray-500 mt-6">
+          Educational decision aid; not a substitute for clinical judgment. Not validated for pregnancy, puberty, or patients on HRT/COCs, GnRH analogs, or high‑dose glucocorticoids.
+        </footer>
+      </div>
+    </div>
+  );
+}
